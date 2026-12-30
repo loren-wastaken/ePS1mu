@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(ps1emu CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(SDL3 REQUIRED CONFIG)
+add_executable(ps1emu src/main.cpp src/bus.cpp src/cpu.cpp src/gpu.cpp)
+target_compile_options(ps1emu PRIVATE -Wall -Wextra)
+target_link_libraries(ps1emu PRIVATE SDL3::SDL3)
