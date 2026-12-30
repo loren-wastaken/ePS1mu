@@ -6,6 +6,6 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)   # without optimization the audio stutters
 endif()
 find_package(SDL3 REQUIRED CONFIG)
-add_executable(ps1emu src/main.cpp src/bus.cpp src/cpu.cpp src/gpu.cpp src/spu.cpp src/cdrom.cpp)
+add_executable(ps1emu src/main.cpp src/bus.cpp src/cpu.cpp src/gpu.cpp src/spu.cpp src/gte.cpp src/cdrom.cpp)
 target_compile_options(ps1emu PRIVATE -Wall -Wextra)
 target_link_libraries(ps1emu PRIVATE SDL3::SDL3)

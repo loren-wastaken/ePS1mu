@@ -1,3 +1,4 @@
 build/
 bios/
 *.bin
+tests/

@@ -1,9 +1,25 @@
 #include "cpu.hpp"
 #include <climits>
 #include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
 
 bool Cpu::step(Bus& bus) {
     bus.tick();
+
+    if (!exe.empty() && pc == 0x80030000) {           // the BIOS is about to start its shell
+        auto word = [&](size_t at) { uint32_t v; std::memcpy(&v, &exe[at], 4); return v; };
+        const uint32_t dest = word(0x18), size = word(0x1C), stack = word(0x30);
+        for (uint32_t i = 0; i < size && 0x800 + i < exe.size(); ++i) bus.write8(dest + i, exe[0x800 + i]);
+        pc = word(0x10); next_pc = pc + 4;
+        regs[28] = word(0x14);
+        if (stack) regs[29] = regs[30] = stack + word(0x34);
+        load_reg = 0;
+        exe.clear();
+    }
+    // Text output goes through the BIOS putchar call.
+    if ((pc == 0xA0 && regs[9] == 0x3C) || (pc == 0xB0 && regs[9] == 0x3D)) std::putchar(int(regs[4]));
 
     const uint32_t current = pc;
     const bool in_delay = delay_slot;
@@ -27,7 +43,8 @@ bool Cpu::step(Bus& bus) {
 
     // The interrupt controller drives CAUSE bit 10.
     cop0[13] = (cop0[13] & ~0x400u) | (bus.irq_pending() ? 0x400u : 0);
-    if ((cop0[12] & 1) && (cop0[12] & cop0[13] & 0xFF00)) {
+    if ((cop0[12] & 1) && (cop0[12] & cop0[13] & 0xFF00) &&
+        (bus.read32(current) & 0xFE000000) != 0x4A000000) {
         const uint32_t pending = cop0[13] & 0x700;
         regs[dr] = dr ? dv : 0;
         trigger_exception(0);
@@ -108,6 +125,7 @@ bool Cpu::step(Bus& bus) {
         }
         case 0x20: regs[wr = rd] = regs[rs] + regs[rt]; break;                                   // ADD
         case 0x21: regs[wr = rd] = regs[rs] + regs[rt]; break;                                   // ADDU
+        case 0x22: regs[wr = rd] = regs[rs] - regs[rt]; break;                                   // SUB
         case 0x23: regs[wr = rd] = regs[rs] - regs[rt]; break;                                   // SUBU
         case 0x24: regs[wr = rd] = regs[rs] & regs[rt]; break;                                   // AND
         case 0x25: regs[wr = rd] = regs[rs] | regs[rt]; break;                                   // OR
@@ -150,15 +168,16 @@ bool Cpu::step(Bus& bus) {
         else known = false;
         break;
 
-    case 0x12: // COP2 (GTE): registers only, commands do nothing for now
-        if (rs == 0x00) delayed(rt, gte_data[rd]);       // MFC2
-        else if (rs == 0x02) delayed(rt, gte_ctrl[rd]);  // CFC2
-        else if (rs == 0x04) gte_data[rd] = regs[rt];  // MTC2
-        else if (rs == 0x06) gte_ctrl[rd] = regs[rt];  // CTC2
-        else if (!(rs & 0x10)) known = false;
+    case 0x12: // COP2 (GTE)
+        if (rs == 0x00) delayed(rt, gte.read_data(rd));        // MFC2
+        else if (rs == 0x02) delayed(rt, gte.read_ctrl(rd));   // CFC2
+        else if (rs == 0x04) gte.write_data(rd, regs[rt]);     // MTC2
+        else if (rs == 0x06) gte.write_ctrl(rd, regs[rt]);     // CTC2
+        else if (rs & 0x10) gte.command(instr);
+        else known = false;
         break;
-    case 0x32: if (!isolated) gte_data[rt] = bus.read32(addr); break;   // LWC2
-    case 0x3A: if (!isolated) bus.write32(addr, gte_data[rt]); break;   // SWC2
+    case 0x32: if (!isolated) gte.write_data(rt, bus.read32(addr)); break;   // LWC2
+    case 0x3A: if (!isolated) bus.write32(addr, gte.read_data(rt)); break;   // SWC2
 
     case 0x20: if (!isolated) delayed(rt, static_cast<uint32_t>(static_cast<int8_t>(bus.read8(addr)))); break;  // LB
     case 0x21: if (!isolated) delayed(rt, static_cast<uint32_t>(static_cast<int16_t>(bus.read16(addr)))); break; // LH
@@ -194,4 +213,9 @@ bool Cpu::step(Bus& bus) {
                     instr, current, op, funct, rs);
     }
     return known;
+}
+bool Cpu::load_exe(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    exe.assign(std::istreambuf_iterator<char>(file), {});
+    return exe.size() > 0x800 && std::memcmp(exe.data(), "PS-X EXE", 8) == 0;
 }

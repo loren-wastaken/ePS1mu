@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include "bus.hpp"
+#include "gte.hpp"
 
 struct Cpu {
     uint32_t regs[32]{};            // regs[0] is always zero
@@ -12,9 +13,12 @@ struct Cpu {
 
     uint32_t cop0[32]{};            // cop0[12] is status register
 
-    uint32_t gte_data[32]{}, gte_ctrl[32]{};  // GTE registers, no math yet
+    Gte gte;
     uint32_t load_reg = 0, load_value = 0;  // load still in flight
     bool delay_slot = false;         // is the instruction at pc a delay slot?
 
+    std::vector<uint8_t> exe;           // PS-X EXE waiting for the BIOS to finish setup
+
+    bool load_exe(const char* path);
     bool step(Bus& bus);
 };

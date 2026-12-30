@@ -20,14 +20,23 @@ private:
         Phase phase = Off;
         uint32_t addr = 0, repeat = 0, pitch_counter = 0, wait = 0;
         int level = 0;
-        int16_t block[28]{}, old = 0, older = 0, last = 0;
+        int16_t block[28]{}, old = 0, older = 0;
+        int16_t history[3]{};           // the three samples before the current one
     };
     Voice voices[24];
     std::vector<uint8_t> ram = std::vector<uint8_t>(512 * 1024);
     uint16_t regs[0x200]{};
     uint32_t transfer = 0, counter = 0, endx = 0;
 
+    uint32_t reverb_pos = 0;            // byte address in the work area
+    int reverb_in[2]{}, reverb_out[2]{};
+    bool reverb_half = false;
+
     void sample();
+    void reverb(int left, int right);
+    int rev_read(uint32_t reg, int delta = 0) const;
+    void rev_write(uint32_t reg, int value);
+    uint32_t rev_address(int offset) const;
     void decode(int n);
     void envelope(int n);
 };
