@@ -16,6 +16,10 @@ bool Bus::load_bios(const std::string& path) {
 
 uint8_t Bus::read8(uint32_t addr) const {
     const uint32_t p = physical(addr);
+    if (p == 0x1F801044) return pad.read_stat();
+    if (p == 0x1F80104A) return pad.read_ctrl();
+    if (p == 0x1F801040) return pad.read_data();
+    if (p >= 0x1F801800 && p <= 0x1F801803) return cdrom.read(p & 3);
     if (p < ram.size()) return ram[p];
     if (p >= 0x1FC00000 && p < 0x1FC00000 + bios.size()) return bios[p - 0x1FC00000];
     if (++log_count <= 40) std::printf("unhandled read8   %08X\n", addr);
@@ -24,6 +28,13 @@ uint8_t Bus::read8(uint32_t addr) const {
 
 uint16_t Bus::read16(uint32_t addr) const {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F801C00 && p < 0x1F802000) return spu.read(p - 0x1F801C00);
+    if (p >= 0x1F801100 && p < 0x1F801130) return read_timer(p);
+    if (p == 0x1F801044) return pad.read_stat();
+    if (p == 0x1F80104A) return pad.read_ctrl();
+    if (p == 0x1F801040) return pad.read_data();
+    if (p == 0x1F801070) return irq_stat;
+    if (p == 0x1F801074) return irq_mask;
     uint16_t value = 0;
     if (p <= ram.size() - 2) std::memcpy(&value, &ram[p], 2);
     else if (p >= 0x1FC00000 && p <= 0x1FC00000 + bios.size() - 2)
@@ -34,6 +45,13 @@ uint16_t Bus::read16(uint32_t addr) const {
 
 uint32_t Bus::read32(uint32_t addr) const {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F801C00 && p < 0x1F802000) return spu.read(p - 0x1F801C00) | (spu.read(p - 0x1F801BFE) << 16);
+    if (p >= 0x1F801100 && p < 0x1F801130) return read_timer(p);
+    if (p == 0x1F801044) return pad.read_stat();
+    if (p == 0x1F80104A) return pad.read_ctrl();
+    if (p == 0x1F801040) return pad.read_data();
+    if (p == 0x1F801070) return irq_stat;
+    if (p == 0x1F801074) return irq_mask;
     uint32_t value = 0;
     if (p == 0x1F801810) return gpu.read_gp0();   // GPUREAD
     if (p == 0x1F801814) return gpu.read_stat();  // GPUSTAT
@@ -47,22 +65,40 @@ uint32_t Bus::read32(uint32_t addr) const {
 
 void Bus::write8(uint32_t addr, uint8_t value) {
     const uint32_t p = physical(addr);
+    if (p == 0x1F801040) { pad.write_data(value); return; }
+    if (p >= 0x1F801800 && p <= 0x1F801803) { cdrom.write(p & 3, value); return; }
     if (p < ram.size()) ram[p] = value;
     else if (++log_count <= 40) std::printf("ignored write8    %08X = %02X\n", addr, value);
 }
 
 void Bus::write16(uint32_t addr, uint16_t value) {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F801C00 && p < 0x1F802000) { spu.write(p - 0x1F801C00, value); return; }
+    if (p == 0x1F801040) { pad.write_data(value & 0xFF); return; }
+    if (p == 0x1F80104A) { pad.write_ctrl(value); return; }
+    if (p >= 0x1F801100 && p < 0x1F801130) { write_timer(p, value); return; }
+    if (p == 0x1F801070) { irq_stat &= value; return; }  // writing 0 acknowledges
+    if (p == 0x1F801074) { irq_mask = value & 0x7FF; return; }
     if (p <= ram.size() - 2) std::memcpy(&ram[p], &value, 2);
     else if (++log_count <= 40) std::printf("ignored write16   %08X = %04X\n", addr, value);
 }
 
 void Bus::write32(uint32_t addr, uint32_t value) {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F801C00 && p < 0x1F802000) { spu.write(p - 0x1F801C00, value & 0xFFFF); spu.write(p - 0x1F801BFE, value >> 16); return; }
+    if (p >= 0x1F801100 && p < 0x1F801130) { write_timer(p, value); return; }
+    if (p == 0x1F801070) { irq_stat &= value; return; }  // writing 0 acknowledges
+    if (p == 0x1F801074) { irq_mask = value & 0x7FF; return; }
     if (p == 0x1F801810) { gpu.write_gp0(value); return; }
     if (p == 0x1F801814) { gpu.write_gp1(value); return; }
     if (p >= 0x1F801080 && p < 0x1F801100) {
         const uint32_t i = (p - 0x1F801080) / 4;
+        if (i == 29) {  // DICR: bits 24-30 are flags, cleared by writing 1
+            const uint32_t flags = dma[29] & ~value & 0x7F000000;
+            dma[29] = (value & 0x00FF803F) | flags;
+            if (flags && (value & 0x00800000)) dma[29] |= 0x80000000;
+            return;
+        }
         dma[i] = value;
         // CHCR: bit 24 starts a transfer (channel 6 also uses trigger bit 28).
         if (i < 28 && i % 4 == 2 && (value & 0x01000000)) run_dma(i / 4);
@@ -95,5 +131,21 @@ void Bus::run_dma(int channel) {
         for (uint32_t n = 0; n < count; ++n, addr = (addr + 4) & 0x1FFFFC)
             gpu.write_gp0(read32(addr));
     }
+    if (channel == 4) {                       // SPU sound RAM
+        const uint32_t count = (bcr & 0xFFFF) * (mode == 1 ? bcr >> 16 : 1);
+        for (uint32_t n = 0; n < count; ++n, addr = (addr + 4) & 0x1FFFFC) {
+            if (chcr & 1) spu.dma_write(read32(addr));
+            else write32(addr, spu.dma_read());
+        }
+    }
     chcr &= ~0x11000000u;  // not busy any more
+
+    uint32_t& dicr = dma[29];
+    if (dicr & (1u << (16 + channel))) {
+        dicr |= 1u << (24 + channel);
+        if (dicr & 0x00800000) {
+            if (!(dicr & 0x80000000)) irq_stat |= 1u << 3;
+            dicr |= 0x80000000;
+        }
+    }
 }

@@ -12,5 +12,9 @@ struct Cpu {
 
     uint32_t cop0[32]{};            // cop0[12] is status register
 
+    uint32_t gte_data[32]{}, gte_ctrl[32]{};  // GTE registers, no math yet
+    uint32_t load_reg = 0, load_value = 0;  // load still in flight
+    bool delay_slot = false;         // is the instruction at pc a delay slot?
+
     bool step(Bus& bus);
 };

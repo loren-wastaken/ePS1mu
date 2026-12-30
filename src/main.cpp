@@ -1,7 +1,36 @@
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <cstdio>
 #include "bus.hpp"
 #include "cpu.hpp"
+
+static constexpr float STRIP = 32;              // toolbar height
+static constexpr SDL_FRect BUTTON{6, 5, 110, 22};
+
+static SDL_Texture* make_texture(SDL_Renderer* renderer) {
+    SDL_Texture* t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR1555,
+        SDL_TEXTUREACCESS_STREAMING, Gpu::VRAM_WIDTH, Gpu::VRAM_HEIGHT);
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+    return t;
+}
+
+// Keyboard to pad. The number is the pad's button bit.
+static uint16_t read_keyboard() {
+    static constexpr struct { SDL_Scancode key; int bit; } map[] = {
+        {SDL_SCANCODE_RSHIFT, 0}, {SDL_SCANCODE_RETURN, 3},   // Select, Start
+        {SDL_SCANCODE_UP, 4}, {SDL_SCANCODE_RIGHT, 5},
+        {SDL_SCANCODE_DOWN, 6}, {SDL_SCANCODE_LEFT, 7},
+        {SDL_SCANCODE_1, 8}, {SDL_SCANCODE_2, 9},             // L2, R2
+        {SDL_SCANCODE_Q, 10}, {SDL_SCANCODE_W, 11},           // L1, R1
+        {SDL_SCANCODE_S, 12}, {SDL_SCANCODE_C, 13},           // Triangle, Circle
+        {SDL_SCANCODE_X, 14}, {SDL_SCANCODE_Z, 15},           // Cross, Square
+    };
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    uint16_t buttons = 0xFFFF;
+    for (const auto& m : map)
+        if (keys[m.key]) buttons &= ~(1u << m.bit);
+    return buttons;
+}
 
 int main(int argc, char** argv) {
     if (argc != 2) { std::printf("usage: %s <bios.bin>\n", argv[0]); return 1; }
@@ -11,28 +40,107 @@ int main(int argc, char** argv) {
 
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
-    if (!SDL_Init(SDL_INIT_VIDEO) ||
-        !SDL_CreateWindowAndRenderer("ps1emu - VRAM", 1024, 512, 0, &window, &renderer)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) ||
+        !SDL_CreateWindowAndRenderer("ps1emu", 800, 600 + int(STRIP),
+                                     SDL_WINDOW_RESIZABLE, &window, &renderer)) {
         std::printf("SDL error: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR1555,
-        SDL_TEXTUREACCESS_STREAMING, Gpu::VRAM_WIDTH, Gpu::VRAM_HEIGHT);
-    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+    SDL_Texture* texture = make_texture(renderer);
 
+    // The VRAM window only exists while it is shown.
+    SDL_Window* vram_window = nullptr;
+    SDL_Renderer* vram_renderer = nullptr;
+    SDL_Texture* vram_texture = nullptr;
+    auto close_vram = [&] {
+        if (vram_texture) SDL_DestroyTexture(vram_texture);
+        if (vram_renderer) SDL_DestroyRenderer(vram_renderer);
+        if (vram_window) SDL_DestroyWindow(vram_window);
+        vram_texture = nullptr; vram_renderer = nullptr; vram_window = nullptr;
+    };
+    auto toggle_vram = [&] {
+        if (vram_window) { close_vram(); return; }
+        if (SDL_CreateWindowAndRenderer("ps1emu - VRAM", 1024, 512, 0,
+                                        &vram_window, &vram_renderer))
+            vram_texture = make_texture(vram_renderer);
+        else std::printf("SDL error: %s\n", SDL_GetError());
+    };
+
+    const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100};
+    SDL_AudioStream* audio = SDL_OpenAudioDeviceStream(
+        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (audio) SDL_ResumeAudioStreamDevice(audio);
+    else std::printf("no audio: %s\n", SDL_GetError());
+
+    uint64_t next_frame = SDL_GetTicks();
     bool running = true, cpu_ok = true;
     while (running) {
         SDL_Event event;
-        while (SDL_PollEvent(&event))
+        while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT) running = false;
+            else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                if (event.window.windowID == SDL_GetWindowID(window)) running = false;
+                else close_vram();
+            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                       event.button.button == SDL_BUTTON_LEFT &&
+                       event.button.windowID == SDL_GetWindowID(window)) {
+                const SDL_FPoint mouse{event.button.x, event.button.y};
+                if (SDL_PointInRectFloat(&mouse, &BUTTON)) toggle_vram();
+            }
+        }
 
-        // About one PAL frame of work. The window stays open if the CPU stops.
-        for (int i = 0; cpu_ok && i < 300000; ++i) cpu_ok = cpu.step(bus);
+        bus.pad.buttons = read_keyboard();
 
-        SDL_UpdateTexture(texture, nullptr, bus.gpu.vram.data(), Gpu::VRAM_WIDTH * 2);
-        SDL_RenderTexture(renderer, texture, nullptr, nullptr);
+        // Run until the next VBlank. The window stays open if the CPU stops.
+        const uint32_t frame = bus.frames;
+        while (cpu_ok && bus.frames == frame) cpu_ok = cpu.step(bus);
+
+        // Hand this frame's sound to SDL, keeping at most ~100 ms queued.
+        auto& sound = bus.spu.output;
+        if (audio && SDL_GetAudioStreamQueued(audio) < 44100 * 4 / 10)
+            SDL_PutAudioStreamData(audio, sound.data(), int(sound.size() * sizeof(int16_t)));
+        sound.clear();
+
+        // TV window: the display area, letterboxed to 4:3 under the toolbar.
+        int out_w = 0, out_h = 0;
+        SDL_GetRenderOutputSize(renderer, &out_w, &out_h);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+
+        const Gpu::Display d = bus.gpu.display();
+        if (d.enabled) {
+            SDL_UpdateTexture(texture, nullptr, bus.gpu.vram.data(), Gpu::VRAM_WIDTH * 2);
+            const float area_h = std::max(out_h - STRIP, 1.0f);
+            const float scale = std::min(out_w / 4.0f, area_h / 3.0f);
+            const SDL_FRect src{float(d.x), float(d.y),
+                float(std::min(d.width, Gpu::VRAM_WIDTH - d.x)),
+                float(std::min(d.height, Gpu::VRAM_HEIGHT - d.y))};
+            const SDL_FRect dst{(out_w - scale * 4) / 2, STRIP + (area_h - scale * 3) / 2,
+                                scale * 4, scale * 3};
+            SDL_RenderTexture(renderer, texture, &src, &dst);
+        }
+
+        const SDL_FRect strip{0, 0, float(out_w), STRIP};
+        SDL_SetRenderDrawColor(renderer, 40, 40, 48, 255);
+        SDL_RenderFillRect(renderer, &strip);
+        SDL_SetRenderDrawColor(renderer, 80, 80, 96, 255);
+        SDL_RenderFillRect(renderer, &BUTTON);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+        SDL_RenderDebugText(renderer, BUTTON.x + 15, BUTTON.y + 7,
+                            vram_window ? "Hide VRAM" : "Show VRAM");
         SDL_RenderPresent(renderer);
-        SDL_Delay(16);
+
+        if (vram_window) {
+            SDL_UpdateTexture(vram_texture, nullptr, bus.gpu.vram.data(), Gpu::VRAM_WIDTH * 2);
+            SDL_RenderTexture(vram_renderer, vram_texture, nullptr, nullptr);
+            SDL_RenderPresent(vram_renderer);
+        }
+        // PAL: one frame every 20 ms.
+        next_frame += 20;
+        const uint64_t now = SDL_GetTicks();
+        if (now < next_frame) SDL_Delay(uint32_t(next_frame - now));
+        else next_frame = now;
     }
+    close_vram();
     SDL_Quit();
 }
