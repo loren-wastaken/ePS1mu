@@ -2,3 +2,4 @@ build/
 bios/
 *.bin
 tests/
+codecomment.py

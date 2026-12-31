@@ -1,3 +1,7 @@
+/* ePS1mu Project
+ * Last updated: 31-12-2026 10-48-18
+ * snowyNate
+ */
 // cpu.hpp
 #pragma once
 #include <cstdint>

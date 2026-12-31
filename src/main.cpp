@@ -1,3 +1,7 @@
+/* ePS1mu Project
+ * Last updated: 31-12-2026 10-48-18
+ * snowyNate
+ */
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cstdio>
@@ -52,7 +56,7 @@ int main(int argc, char** argv) {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) ||
-        !SDL_CreateWindowAndRenderer("ps1emu", 800, 600 + int(STRIP),
+        !SDL_CreateWindowAndRenderer("ePS1mu", 800, 600 + int(STRIP),
                                      SDL_WINDOW_RESIZABLE, &window, &renderer)) {
         std::printf("SDL error: %s\n", SDL_GetError());
         return 1;
@@ -71,7 +75,7 @@ int main(int argc, char** argv) {
     };
     auto toggle_vram = [&] {
         if (vram_window) { close_vram(); return; }
-        if (SDL_CreateWindowAndRenderer("ps1emu - VRAM", 1024, 512, 0,
+        if (SDL_CreateWindowAndRenderer("ePS1mu - VRAM", 1024, 512, 0,
                                         &vram_window, &vram_renderer))
             vram_texture = make_texture(vram_renderer);
         else std::printf("SDL error: %s\n", SDL_GetError());

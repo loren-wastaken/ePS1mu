@@ -1,3 +1,7 @@
+/* ePS1mu Project
+ * Last updated: 31-12-2026 10-48-18
+ * snowyNate
+ */
 #pragma once
 // Interpolation table of the SPU (from psx-spx).
 static constexpr int GAUSS[512] = {
