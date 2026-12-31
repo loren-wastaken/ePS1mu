@@ -33,11 +33,21 @@ static uint16_t read_keyboard() {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::printf("usage: %s <bios.bin> [program.exe]\n", argv[0]); return 1; }
+    if (argc < 2) { std::printf("usage: %s <bios.bin> [program.exe | game.cue | game.bin]\n", argv[0]); return 1; }
     Bus bus;
     if (!bus.load_bios(argv[1])) { std::printf("could not load BIOS\n"); return 1; }
     Cpu cpu;
-    if (argc > 2 && !cpu.load_exe(argv[2])) { std::printf("could not open %s\n", argv[2]); return 1; }
+    if (argc > 2) {
+        std::string file = argv[2];
+        std::string ext = file.size() >= 4 ? file.substr(file.size() - 4) : "";
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+        if (ext == ".cue" || ext == ".bin" || ext == ".iso") {
+            if (!bus.cdrom.load(file)) { std::printf("could not load disc %s\n", argv[2]); return 1; }
+        } else {
+            if (!cpu.load_exe(file.c_str())) { std::printf("could not open %s\n", argv[2]); return 1; }
+        }
+    }
 
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;

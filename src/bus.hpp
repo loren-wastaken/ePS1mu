@@ -78,6 +78,8 @@ struct Bus {
 
     mutable Spu spu;
 
+    uint8_t scratchpad[1024]{};  // 1 KB of fast RAM at 1F800000
+
     bool load_bios(const std::string& path);
 
     uint8_t read8(uint32_t addr) const;

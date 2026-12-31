@@ -140,6 +140,8 @@ bool Cpu::step(Bus& bus) {
     case 0x01: { // REGIMM (BLTZ / BGEZ)
         const int32_t srs = static_cast<int32_t>(regs[rs]);
         const bool cond = (rt & 1) ? (srs >= 0) : (srs < 0);
+        // BLTZAL and BGEZAL save the return address whether or not they branch.
+        if ((rt & 0x1E) == 0x10) regs[wr = 31] = next_pc;
         if (cond) next_pc = pc + (simm << 2);
         break;
     }

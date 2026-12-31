@@ -5,7 +5,10 @@
 #include <fstream>
 
 static int log_count = 0;
-static uint32_t physical(uint32_t addr) { return addr & 0x1FFFFFFF; }
+static uint32_t physical(uint32_t addr) {
+    const uint32_t p = addr & 0x1FFFFFFF;
+    return p < 0x800000 ? p & 0x1FFFFF : p;
+}
 
 bool Bus::load_bios(const std::string& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -16,6 +19,11 @@ bool Bus::load_bios(const std::string& path) {
 
 uint8_t Bus::read8(uint32_t addr) const {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F800000 && p <= 0x1F800400 - 1) {
+        uint8_t v;
+        std::memcpy(&v, &scratchpad[p - 0x1F800000], 1);
+        return v;
+    }
     if (p == 0x1F801044) return pad.read_stat();
     if (p == 0x1F80104A) return pad.read_ctrl();
     if (p == 0x1F801040) return pad.read_data();
@@ -28,6 +36,11 @@ uint8_t Bus::read8(uint32_t addr) const {
 
 uint16_t Bus::read16(uint32_t addr) const {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F800000 && p <= 0x1F800400 - 2) {
+        uint16_t v;
+        std::memcpy(&v, &scratchpad[p - 0x1F800000], 2);
+        return v;
+    }
     if (p >= 0x1F801C00 && p < 0x1F802000) return spu.read(p - 0x1F801C00);
     if (p >= 0x1F801100 && p < 0x1F801130) return read_timer(p);
     if (p == 0x1F801044) return pad.read_stat();
@@ -45,6 +58,11 @@ uint16_t Bus::read16(uint32_t addr) const {
 
 uint32_t Bus::read32(uint32_t addr) const {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F800000 && p <= 0x1F800400 - 4) {
+        uint32_t v;
+        std::memcpy(&v, &scratchpad[p - 0x1F800000], 4);
+        return v;
+    }
     if (p >= 0x1F801C00 && p < 0x1F802000) return spu.read(p - 0x1F801C00) | (spu.read(p - 0x1F801BFE) << 16);
     if (p >= 0x1F801100 && p < 0x1F801130) return read_timer(p);
     if (p == 0x1F801044) return pad.read_stat();
@@ -65,6 +83,10 @@ uint32_t Bus::read32(uint32_t addr) const {
 
 void Bus::write8(uint32_t addr, uint8_t value) {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F800000 && p <= 0x1F800400 - 1) {
+        std::memcpy(&scratchpad[p - 0x1F800000], &value, 1);
+        return;
+    }
     if (p == 0x1F801040) { pad.write_data(value); return; }
     if (p >= 0x1F801800 && p <= 0x1F801803) { cdrom.write(p & 3, value); return; }
     if (p < ram.size()) ram[p] = value;
@@ -73,6 +95,10 @@ void Bus::write8(uint32_t addr, uint8_t value) {
 
 void Bus::write16(uint32_t addr, uint16_t value) {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F800000 && p <= 0x1F800400 - 2) {
+        std::memcpy(&scratchpad[p - 0x1F800000], &value, 2);
+        return;
+    }
     if (p >= 0x1F801C00 && p < 0x1F802000) { spu.write(p - 0x1F801C00, value); return; }
     if (p == 0x1F801040) { pad.write_data(value & 0xFF); return; }
     if (p == 0x1F80104A) { pad.write_ctrl(value); return; }
@@ -85,6 +111,10 @@ void Bus::write16(uint32_t addr, uint16_t value) {
 
 void Bus::write32(uint32_t addr, uint32_t value) {
     const uint32_t p = physical(addr);
+    if (p >= 0x1F800000 && p <= 0x1F800400 - 4) {
+        std::memcpy(&scratchpad[p - 0x1F800000], &value, 4);
+        return;
+    }
     if (p >= 0x1F801C00 && p < 0x1F802000) { spu.write(p - 0x1F801C00, value & 0xFFFF); spu.write(p - 0x1F801BFE, value >> 16); return; }
     if (p >= 0x1F801100 && p < 0x1F801130) { write_timer(p, value); return; }
     if (p == 0x1F801070) { irq_stat &= value; return; }  // writing 0 acknowledges
@@ -136,6 +166,12 @@ void Bus::run_dma(int channel) {
         for (uint32_t n = 0; n < count; ++n, addr = (addr + 4) & 0x1FFFFC) {
             if (chcr & 1) spu.dma_write(read32(addr));
             else write32(addr, spu.dma_read());
+        }
+    }
+    if (channel == 3) {                       // CD-ROM -> RAM
+        const uint32_t count = (bcr & 0xFFFF) * (mode == 1 ? (bcr >> 16) : 1);
+        for (uint32_t n = 0; n < count; ++n, addr = (addr + 4) & 0x1FFFFC) {
+            write32(addr, cdrom.read_data_word());
         }
     }
     chcr &= ~0x11000000u;  // not busy any more
