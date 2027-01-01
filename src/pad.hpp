@@ -1,13 +1,15 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 #pragma once
 #include <cstdint>
 
-// SIO0 with one digital pad in port 1. No memory cards yet.
+// SIO0 with one pad in port 1, digital or analog. No memory cards yet.
 struct Pad {
     uint16_t buttons = 0xFFFF;          // active low: a 0 bit means pressed
+    bool analog = false;                // the DualShock's ANALOG button
+    uint8_t sticks[4] = {0x80, 0x80, 0x80, 0x80};  // right X, Y, left X, Y
 
     uint8_t read_data() {
         const uint8_t value = has_rx ? rx : 0xFF;
@@ -27,10 +29,12 @@ struct Pad {
         bool ack = false;               // "send me another byte"
         switch (step) {
         case 0: if (value == 0x01) { step = 1; ack = true; } else step = 9; break;
-        case 1: if (value == 0x42) { rx = 0x41; step = 2; ack = true; } else step = 9; break;
+        case 1: if (value == 0x42) { sending_analog = analog; rx = analog ? 0x73 : 0x41; step = 2; ack = true; } else step = 9; break;
         case 2: rx = 0x5A; step = 3; ack = true; break;
         case 3: rx = buttons & 0xFF; step = 4; ack = true; break;
-        case 4: rx = buttons >> 8; step = 9; break;
+        case 4: rx = buttons >> 8; step = sending_analog ? 5 : 9; ack = sending_analog; break;
+        case 5: case 6: case 7: rx = sticks[step - 5]; ++step; ack = true; break;
+        case 8: rx = sticks[3]; step = 9; break;
         default: break;                 // ignored until deselected
         }
         if (ack) ack_wait = 500;        // cycles until the ACK pulse
@@ -54,6 +58,6 @@ struct Pad {
 private:
     uint16_t ctrl = 0;
     uint8_t rx = 0xFF;
-    bool has_rx = false, irq = false;
+    bool has_rx = false, irq = false, sending_analog = false;
     int step = 0, ack_wait = 0;
 };

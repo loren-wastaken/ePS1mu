@@ -1,5 +1,5 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 // bus.cpp
@@ -141,6 +141,12 @@ void Bus::write32(uint32_t addr, uint32_t value) {
     if (p <= ram.size() - 4) std::memcpy(&ram[p], &value, 4);
     else if (++log_count <= 40) std::printf("ignored write32   %08X = %08X\n", addr, value);
 }
+// Never more than all of RAM, even if the size register holds garbage.
+static uint32_t dma_words(uint32_t bcr, uint32_t mode) {
+    const uint64_t words = uint64_t(bcr & 0xFFFF) * (mode == 1 ? bcr >> 16 : 1);
+    return uint32_t(words < 0x80000 ? words : 0x80000);
+}
+
 // Transfers finish instantly. Only GPU (2) and ordering table clear (6) so far.
 void Bus::run_dma(int channel) {
     uint32_t& chcr = dma[channel * 4 + 2];
@@ -161,12 +167,17 @@ void Bus::run_dma(int channel) {
             addr = header & 0x1FFFFC;
         }
     } else if (channel == 2 && (chcr & 1)) {  // RAM -> GPU blocks
-        const uint32_t count = (bcr & 0xFFFF) * (mode == 1 ? bcr >> 16 : 1);
+        const uint32_t count = dma_words(bcr, mode);
         for (uint32_t n = 0; n < count; ++n, addr = (addr + 4) & 0x1FFFFC)
             gpu.write_gp0(read32(addr));
     }
+    if (channel == 2 && mode != 2 && !(chcr & 1)) {  // GPU -> RAM
+        const uint32_t count = dma_words(bcr, mode);
+        for (uint32_t n = 0; n < count; ++n, addr = (addr + 4) & 0x1FFFFC)
+            write32(addr, gpu.read_gp0());
+    }
     if (channel == 4) {                       // SPU sound RAM
-        const uint32_t count = (bcr & 0xFFFF) * (mode == 1 ? bcr >> 16 : 1);
+        const uint32_t count = dma_words(bcr, mode);
         for (uint32_t n = 0; n < count; ++n, addr = (addr + 4) & 0x1FFFFC) {
             if (chcr & 1) spu.dma_write(read32(addr));
             else write32(addr, spu.dma_read());

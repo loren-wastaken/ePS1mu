@@ -1,14 +1,17 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 #pragma once
 #include <cstdint>
+#include <deque>
 #include <vector>
 
 // 24 ADPCM voices with ADSR envelopes. No reverb, noise, pitch mod or sweeps yet.
 struct Spu {
     std::vector<int16_t> output;            // interleaved stereo, 44100 Hz
+    std::vector<uint8_t> ram = std::vector<uint8_t>(512 * 1024);  // sound RAM
+    std::deque<int16_t> cd_in;              // CD audio waiting to be mixed
 
     uint16_t read(uint32_t offset);         // offset from 1F801C00
     void write(uint32_t offset, uint16_t value);
@@ -28,7 +31,6 @@ private:
         int16_t history[3]{};           // the three samples before the current one
     };
     Voice voices[24];
-    std::vector<uint8_t> ram = std::vector<uint8_t>(512 * 1024);
     uint16_t regs[0x200]{};
     uint32_t transfer = 0, counter = 0, endx = 0;
 

@@ -1,5 +1,5 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 #pragma once
@@ -11,6 +11,7 @@
 #include <vector>
 
 struct Cdrom {
+    std::vector<int16_t> audio;                  // 44100 Hz stereo for the SPU
     bool load(const std::string& path);         // obsługa .cue oraz .bin/.iso
     uint8_t read(uint32_t port);                // port 0..3
     void write(uint32_t port, uint8_t value);
@@ -46,6 +47,16 @@ private:
     std::ifstream active_file;
     std::string active_path;
 
+    bool playing = false, muted = false;        // CD-DA playback
+    uint8_t filter_file = 0, filter_channel = 0;
+    int xa_old[2]{}, xa_older[2]{};             // ADPCM history, left and right
+    int16_t last_sample[2]{};                   // for resampling XA to 44100 Hz
+    uint32_t resample = 0;
+
+    const Track* track_at(uint32_t lba) const;
+    bool read_raw(uint32_t lba, uint8_t* raw);
+    bool play_sector();                         // true = raise IRQ2
+    void decode_xa(const uint8_t* raw);
     void command(uint8_t cmd);
     bool read_sector_into_buffer(uint32_t lba);
     bool has_data() const { return data_pos < data.size(); }

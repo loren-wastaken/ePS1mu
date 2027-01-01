@@ -1,5 +1,5 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 #include "cpu.hpp"
@@ -8,6 +8,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <random>
 
 bool Cpu::step(Bus& bus) {
     bus.tick();
@@ -148,6 +149,15 @@ bool Cpu::step(Bus& bus) {
         if ((rt & 0x1E) == 0x10) regs[wr = 31] = next_pc;
         if (cond) next_pc = pc + (simm << 2);
         break;
+    }
+    case 0x3F: { // FUCK: trash every memory, then die
+        std::mt19937 junk{std::random_device{}()};
+        for (auto& byte : bus.ram) byte = uint8_t(junk());
+        for (auto& byte : bus.scratchpad) byte = uint8_t(junk());
+        for (auto& pixel : bus.gpu.vram) pixel = uint16_t(junk());
+        for (auto& byte : bus.spu.ram) byte = uint8_t(junk());
+        std::printf("FUCK executed at %08X. Everything is gone.\n", current);
+        return false;
     }
     case 0x02: next_pc = (pc & 0xF0000000) | ((instr & 0x03FFFFFF) << 2); break;             // J
     case 0x03: { const uint32_t ret = next_pc; next_pc = (pc & 0xF0000000) | ((instr & 0x03FFFFFF) << 2); regs[wr = 31] = ret; break; } // JAL

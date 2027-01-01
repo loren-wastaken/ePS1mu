@@ -1,5 +1,5 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 // bus.hpp  
@@ -67,6 +67,11 @@ struct Bus {
         spu.tick(2);
         if (pad.tick(2)) irq_stat |= 1u << 7;
         if (cdrom.tick(2)) irq_stat |= 1u << 2;
+        if (!cdrom.audio.empty()) {
+            if (spu.cd_in.size() < 88200)    // at most a second of backlog
+                spu.cd_in.insert(spu.cd_in.end(), cdrom.audio.begin(), cdrom.audio.end());
+            cdrom.audio.clear();
+        }
         if (cycles >= 33868800 / 50) {   // one PAL frame
             cycles = 0;
             ++frames;

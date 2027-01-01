@@ -1,5 +1,5 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 #include <SDL3/SDL.h>
@@ -7,9 +7,21 @@
 #include <cstdio>
 #include "bus.hpp"
 #include "cpu.hpp"
+#include "corruptor.hpp"
 
-static constexpr float STRIP = 32;              // toolbar height
+static constexpr float STRIP = 58;              // two toolbar rows
 static constexpr SDL_FRect BUTTON{6, 5, 110, 22};
+
+// Second row: the corruptor. Each button does the same as its F key.
+struct ToolButton { SDL_FRect rect; SDL_Scancode key; };
+static constexpr ToolButton TOOLS[] = {
+    {{6, 31, 120, 22}, SDL_SCANCODE_F2},     // on / off
+    {{132, 31, 130, 22}, SDL_SCANCODE_F3},   // target
+    {{268, 31, 30, 22}, SDL_SCANCODE_F4},    // weaker
+    {{372, 31, 30, 22}, SDL_SCANCODE_F5},    // stronger
+    {{408, 31, 70, 22}, SDL_SCANCODE_F6},    // blast
+    {{484, 31, 80, 22}, SDL_SCANCODE_F8},    // restart
+};
 
 static SDL_Texture* make_texture(SDL_Renderer* renderer) {
     SDL_Texture* t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR1555,
@@ -24,9 +36,9 @@ static uint16_t read_keyboard() {
         {SDL_SCANCODE_RSHIFT, 0}, {SDL_SCANCODE_RETURN, 3},   // Select, Start
         {SDL_SCANCODE_UP, 4}, {SDL_SCANCODE_RIGHT, 5},
         {SDL_SCANCODE_DOWN, 6}, {SDL_SCANCODE_LEFT, 7},
-        {SDL_SCANCODE_1, 8}, {SDL_SCANCODE_2, 9},             // L2, R2
-        {SDL_SCANCODE_Q, 10}, {SDL_SCANCODE_W, 11},           // L1, R1
-        {SDL_SCANCODE_S, 12}, {SDL_SCANCODE_C, 13},           // Triangle, Circle
+        {SDL_SCANCODE_1, 8}, {SDL_SCANCODE_3, 9},             // L2, R2
+        {SDL_SCANCODE_Q, 10}, {SDL_SCANCODE_E, 11},           // L1, R1
+        {SDL_SCANCODE_V, 12}, {SDL_SCANCODE_C, 13},           // Triangle, Circle
         {SDL_SCANCODE_X, 14}, {SDL_SCANCODE_Z, 15},           // Cross, Square
     };
     const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -36,22 +48,45 @@ static uint16_t read_keyboard() {
     return buttons;
 }
 
+// Two keys make one stick axis: 0 = left/up, 0x80 = centre, 0xFF = right/down.
+static uint8_t axis(SDL_Scancode low, SDL_Scancode high) {
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    if (keys[low] == keys[high]) return 0x80;
+    return keys[low] ? 0x00 : 0xFF;
+}
+
+static void read_sticks(Pad& pad) {
+    pad.sticks[0] = axis(SDL_SCANCODE_F, SDL_SCANCODE_H);  // right: TFGH
+    pad.sticks[1] = axis(SDL_SCANCODE_T, SDL_SCANCODE_G);
+    pad.sticks[2] = axis(SDL_SCANCODE_A, SDL_SCANCODE_D);  // left: WASD
+    pad.sticks[3] = axis(SDL_SCANCODE_W, SDL_SCANCODE_S);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::printf("usage: %s <bios.bin> [program.exe | game.cue | game.bin]\n", argv[0]); return 1; }
     Bus bus;
-    if (!bus.load_bios(argv[1])) { std::printf("could not load BIOS\n"); return 1; }
     Cpu cpu;
-    if (argc > 2) {
-        std::string file = argv[2];
-        std::string ext = file.size() >= 4 ? file.substr(file.size() - 4) : "";
-        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    Corruptor corruptor;
 
-        if (ext == ".cue" || ext == ".bin" || ext == ".iso") {
-            if (!bus.cdrom.load(file)) { std::printf("could not load disc %s\n", argv[2]); return 1; }
-        } else {
-            if (!cpu.load_exe(file.c_str())) { std::printf("could not open %s\n", argv[2]); return 1; }
+    // Powers the console on. F8 runs this again after corruption breaks things.
+    auto boot = [&]() -> bool {
+        bus = Bus();
+        cpu = Cpu();
+        if (!bus.load_bios(argv[1])) { std::printf("could not load BIOS\n"); return false; }
+        if (argc > 2) {
+            std::string file = argv[2];
+            std::string ext = file.size() >= 4 ? file.substr(file.size() - 4) : "";
+            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+            if (ext == ".cue" || ext == ".bin" || ext == ".iso") {
+                if (!bus.cdrom.load(file)) { std::printf("could not load disc %s\n", argv[2]); return false; }
+            } else {
+                if (!cpu.load_exe(file.c_str())) { std::printf("could not open %s\n", argv[2]); return false; }
+            }
         }
-    }
+        return true;
+    };
+    if (!boot()) return 1;
 
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
@@ -89,10 +124,36 @@ int main(int argc, char** argv) {
 
     uint64_t next_frame = SDL_GetTicks();
     bool running = true, cpu_ok = true;
+    auto corrupt_action = [&](SDL_Scancode key) {
+        switch (key) {
+        case SDL_SCANCODE_F2: corruptor.enabled = !corruptor.enabled; break;
+        case SDL_SCANCODE_F3: corruptor.next_target(); break;
+        case SDL_SCANCODE_F4: corruptor.weaker(); break;
+        case SDL_SCANCODE_F5: corruptor.stronger(); break;
+        case SDL_SCANCODE_F6: corruptor.blast(bus, corruptor.strength * 100); break;
+        case SDL_SCANCODE_F8:
+            corruptor.enabled = false;
+            if (boot()) cpu_ok = true; else running = false;
+            break;
+        default: break;
+        }
+    };
     while (running) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_F9)
+            bus.write32(cpu.pc, 0xFC000000);  // plant FUCK where the CPU is about to run
+                        if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_F10) {
+                SDL_SaveFile("ram.bin", bus.ram.data(), bus.ram.size());
+                SDL_SaveFile("vram.bin", bus.gpu.vram.data(), bus.gpu.vram.size() * 2);
+            }
             if (event.type == SDL_EVENT_QUIT) running = false;
+            else if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_F1 &&
+                     !event.key.repeat) bus.pad.analog = !bus.pad.analog;
+            else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+                     event.key.scancode >= SDL_SCANCODE_F2 && event.key.scancode <= SDL_SCANCODE_F8) {
+                corrupt_action(event.key.scancode);
+            }
             else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 if (event.window.windowID == SDL_GetWindowID(window)) running = false;
                 else close_vram();
@@ -101,10 +162,15 @@ int main(int argc, char** argv) {
                        event.button.windowID == SDL_GetWindowID(window)) {
                 const SDL_FPoint mouse{event.button.x, event.button.y};
                 if (SDL_PointInRectFloat(&mouse, &BUTTON)) toggle_vram();
+                for (const ToolButton& t : TOOLS)
+                    if (SDL_PointInRectFloat(&mouse, &t.rect)) corrupt_action(t.key);
             }
         }
 
         bus.pad.buttons = read_keyboard();
+        read_sticks(bus.pad);
+
+        if (corruptor.enabled && cpu_ok) corruptor.blast(bus, corruptor.strength);
 
         // Run until the next VBlank. The window stays open if the CPU stops.
         const uint32_t frame = bus.frames;
@@ -143,6 +209,20 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
         SDL_RenderDebugText(renderer, BUTTON.x + 15, BUTTON.y + 7,
                             vram_window ? "Hide VRAM" : "Show VRAM");
+        SDL_RenderDebugText(renderer, BUTTON.x + BUTTON.w + 14, BUTTON.y + 7,
+                            bus.pad.analog ? "F1: ANALOG" : "F1: DIGITAL");
+        const char* labels[] = {corruptor.enabled ? "Corrupt: ON" : "Corrupt: OFF",
+                                corruptor.name(), "-", "+", "Blast", "Restart"};
+        for (int i = 0; i < 6; ++i) {
+            const SDL_FRect& r = TOOLS[i].rect;
+            const bool lit = i == 0 && corruptor.enabled;        // red while corrupting
+            SDL_SetRenderDrawColor(renderer, lit ? 160 : 80, lit ? 48 : 80, lit ? 48 : 96, 255);
+            SDL_RenderFillRect(renderer, &r);
+            SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+            SDL_RenderDebugText(renderer, r.x + (r.w - 8 * SDL_strlen(labels[i])) / 2, r.y + 7, labels[i]);
+        }
+        SDL_RenderDebugTextFormat(renderer, 318, 38, "x%d", corruptor.strength);
+        if (!cpu_ok) SDL_RenderDebugText(renderer, 576, 38, "CRASHED!");
         SDL_RenderPresent(renderer);
 
         if (vram_window) {

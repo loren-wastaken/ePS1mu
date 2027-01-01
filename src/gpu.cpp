@@ -1,5 +1,5 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 #include "gpu.hpp"
@@ -25,8 +25,9 @@ static size_t length(uint32_t cmd) {
 }
 
 void Gpu::put(int x, int y, uint16_t color) {
-    if (x >= clip_x0 && x <= clip_x1 && y >= clip_y0 && y <= clip_y1)
-        vram[(y & 511) * VRAM_WIDTH + (x & 1023)] = color;
+    if (x < clip_x0 || x > clip_x1 || y < clip_y0 || y > clip_y1) return;
+    uint16_t& pixel = vram[(y & 511) * VRAM_WIDTH + (x & 1023)];
+    if (!mask_check || !(pixel & 0x8000)) pixel = color | mask_set;
 }
 
 void Gpu::write_gp0(uint32_t word) {
@@ -41,9 +42,17 @@ void Gpu::write_gp0(uint32_t word) {
     }
     fifo.push_back(word);
     const uint32_t cmd = fifo[0] >> 24;
-    // Polylines end with a terminator instead of having a fixed length.
+    // Polylines run until a terminator in the place of the next vertex or color.
     if ((cmd >> 5) == 2 && (cmd & 0x08)) {
-        if (fifo.size() > 2 && (word & 0xF000F000) == 0x50005000) fifo.clear();
+        const bool shaded = cmd & 0x10;
+        const size_t at = fifo.size() - 1;
+        const bool end = (word & 0xF000F000) == 0x50005000 &&
+                         (shaded ? at >= 4 && at % 2 == 0 : at >= 3);
+        if (end || fifo.size() > 4096) {
+            if (end) fifo.pop_back();
+            lines();
+            fifo.clear();
+        }
         return;
     }
     if (fifo.size() < length(cmd)) return;
@@ -53,7 +62,27 @@ void Gpu::write_gp0(uint32_t word) {
 
 void Gpu::execute() {
     const uint32_t c = fifo[0], cmd = c >> 24;
-    if (cmd == 0x02) {                       // fill rectangle (ignores clipping)
+    if ((cmd >> 5) == 2) {                   // single line
+        lines();
+    } else if ((cmd >> 5) == 4) {            // VRAM->VRAM copy
+        const int sx = fifo[1] & 1023, sy = (fifo[1] >> 16) & 511;
+        const int dx = fifo[2] & 1023, dy = (fifo[2] >> 16) & 511;
+        const int w = ((fifo[3] - 1) & 1023) + 1, h = (((fifo[3] >> 16) - 1) & 511) + 1;
+        for (int y = 0; y < h; ++y) {
+            uint16_t row[VRAM_WIDTH];        // a row at a time, so overlaps work
+            for (int x = 0; x < w; ++x) row[x] = vram[((sy + y) & 511) * VRAM_WIDTH + ((sx + x) & 1023)];
+            for (int x = 0; x < w; ++x) {
+                uint16_t& to = vram[((dy + y) & 511) * VRAM_WIDTH + ((dx + x) & 1023)];
+                if (!mask_check || !(to & 0x8000)) to = row[x] | mask_set;
+            }
+        }
+    } else if ((cmd >> 5) == 6) {            // VRAM->CPU copy
+        read_x = fifo[1] & 1023; read_y = (fifo[1] >> 16) & 511;
+        read_w = ((fifo[2] - 1) & 1023) + 1; read_h = (((fifo[2] >> 16) - 1) & 511) + 1;
+        read_i = 0;
+    } else if (cmd == 0xE6) {
+        mask_set = (c & 1) ? 0x8000 : 0; mask_check = c & 2;
+    } else if (cmd == 0x02) {                       // fill rectangle (ignores clipping)
         const int x0 = fifo[1] & 0x3F0, y0 = (fifo[1] >> 16) & 511;
         const int w = ((fifo[2] & 0x3FF) + 15) & ~15, h = (fifo[2] >> 16) & 511;
         const uint16_t color = rgb15(c & 255, (c >> 8) & 255, (c >> 16) & 255);
@@ -79,6 +108,8 @@ void Gpu::execute() {
                 if (v == 1) texpage = (texpage & ~0x1FFu) | ((uv >> 16) & 0x1FF);
             }
         }
+        // Dithering applies to shaded or color-blended pixels.
+        style.dither = (texpage & 0x200) && (style.textured ? !style.raw : gouraud);
         triangle(p[0], p[1], p[2], style);
         if (count == 4) triangle(p[1], p[2], p[3], style);
     } else if ((cmd >> 5) == 3) {
@@ -169,6 +200,14 @@ void Gpu::shade(int x, int y, int r, int g, int b, int u, int v, const Style& s)
         g = mix(((old >> 5) & 31) << 3, g);
         b = mix(((old >> 10) & 31) << 3, b);
     }
+    if (s.dither) {
+        static constexpr int table[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1},
+                                            {-3, 1, -4, 0}, {3, -1, 2, -2}};
+        const int d = table[y & 3][x & 3];
+        r = std::clamp(r + d, 0, 255);
+        g = std::clamp(g + d, 0, 255);
+        b = std::clamp(b + d, 0, 255);
+    }
     put(x, y, rgb15(r, g, b) | high);
 }
 
@@ -176,6 +215,10 @@ void Gpu::triangle(Point a, Point b, Point c, const Style& s) {
     auto edge = [](const Point& p, const Point& q, int x, int y) {
         return (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x);
     };
+    // The hardware skips triangles that are too large.
+    if (std::max({a.x, b.x, c.x}) - std::min({a.x, b.x, c.x}) > 1023 ||
+        std::max({a.y, b.y, c.y}) - std::min({a.y, b.y, c.y}) > 511) return;
+
     int area = edge(a, b, c.x, c.y);
     if (area == 0) return;
     if (area < 0) { std::swap(b, c); area = -area; }
@@ -203,6 +246,7 @@ void Gpu::triangle(Point a, Point b, Point c, const Style& s) {
 void Gpu::write_gp1(uint32_t word) {
     switch (word >> 24) {
     case 0x00:
+        mask_set = 0; mask_check = false; read_w = read_h = read_i = 0;
         gpustat = 0x14802000; fifo.clear(); image_words = 0;
         texpage = tex_window = 0;
         disp_start = 0; disp_vrange = 0x10 | (0x100 << 10); disp_mode = 0;
@@ -226,4 +270,56 @@ Gpu::Display Gpu::display() const {
     height = std::clamp(height, 1, VRAM_HEIGHT);
     return { int(disp_start & 0x3FF), int((disp_start >> 10) & 0x1FF),
              width, height, !(gpustat & (1u << 23)) };
+}
+void Gpu::lines() {
+    const uint32_t cmd = fifo[0] >> 24;
+    const bool shaded = cmd & 0x10;
+    Style style{ false, false, bool(cmd & 0x02), 0, 0 };
+    style.dither = texpage & 0x200;
+    Point last{};
+    size_t i = 1;
+    uint32_t color = fifo[0];
+    for (int n = 0; i < fifo.size(); ++n) {
+        if (shaded && n > 0) color = fifo[i++];
+        if (i >= fifo.size()) break;
+        const uint32_t xy = fifo[i++];
+        const Point p{ sext11(xy) + off_x, sext11(xy >> 16) + off_y, int(color & 255),
+                       int((color >> 8) & 255), int((color >> 16) & 255), 0, 0 };
+        if (n > 0) line(last, p, style);
+        last = p;
+    }
+}
+
+void Gpu::line(Point a, Point b, const Style& s) {
+    const int steps = std::max(std::abs(b.x - a.x), std::abs(b.y - a.y));
+    if (std::abs(b.x - a.x) > 1023 || std::abs(b.y - a.y) > 511) return;  // hardware limit
+    for (int i = 0; i <= steps; ++i) {
+        auto mix = [&](int from, int to) { return steps ? from + (to - from) * i / steps : from; };
+        shade(mix(a.x, b.x), mix(a.y, b.y), mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), 0, 0, s);
+    }
+}
+
+uint32_t Gpu::read_gp0() {
+    uint32_t word = 0;
+    for (int half = 0; half < 2 && read_i < read_w * read_h; ++half, ++read_i) {
+        const int x = (read_x + read_i % read_w) & 1023, y = (read_y + read_i / read_w) & 511;
+        word |= uint32_t(vram[y * VRAM_WIDTH + x]) << (16 * half);
+    }
+    return word;
+}
+
+const std::vector<uint16_t>& Gpu::tv_image() {
+    if (!(disp_mode & 0x10)) return vram;             // 15 bit: VRAM as it is
+    const Display d = display();
+    converted.assign(vram.size(), 0);
+    auto byte = [&](int x, int y) {                   // x counts bytes within a line
+        const uint16_t half = vram[(y & 511) * VRAM_WIDTH + ((x / 2) & 1023)];
+        return (half >> ((x & 1) * 8)) & 0xFF;
+    };
+    for (int y = d.y; y < std::min(d.y + d.height, VRAM_HEIGHT); ++y)
+        for (int x = 0; x < d.width && d.x + x < VRAM_WIDTH; ++x) {
+            const int at = d.x * 2 + x * 3;
+            converted[y * VRAM_WIDTH + d.x + x] = rgb15(byte(at, y), byte(at + 1, y), byte(at + 2, y));
+        }
+    return converted;
 }

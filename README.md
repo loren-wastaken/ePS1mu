@@ -20,7 +20,7 @@ An experimental PlayStation (PS1) emulator written from scratch in C++20 with SD
 - **GPU:** flat, shaded and textured polygons and rectangles, semi-transparency, display output and a VRAM viewer
 - **SPU:** 24 ADPCM voices, envelopes, Gaussian interpolation and reverb
 - **CD-ROM:** data reading from `.cue`/`.bin` images
-- **Other:** DMA (GPU, CD-ROM, SPU, ordering table), timers, one digital controller, PS-X EXE loading with text output
+- **Other:** DMA (GPU, CD-ROM, SPU, ordering table), timers, one digital or analog controller, PS-X EXE loading with text output
 
 ## Requirements
 
@@ -51,16 +51,19 @@ The BIOS is not included. Please do not add BIOS files or game images to this re
 |---|---|
 | D-pad | Arrow keys |
 | Cross / Circle | `X` / `C` |
-| Square / Triangle | `Z` / `S` |
+| Square / Triangle | `Z` / `V` |
 | Start / Select | Enter / Right Shift |
-| L1 / R1 | `Q` / `W` |
-| L2 / R2 | `1` / `2` |
+| L1 / R1 | `Q` / `E` |
+| L2 / R2 | `1` / `3` |
+| L-stick | `W` `A` `S` `D` |
+| R-stick | `T` `F` `G` `H` |
+| Analog / Digital | `F1` |
 
 The **Show VRAM** button opens a second window with the video memory.
 
 ## Not implemented yet
 
-- Memory cards, analog sticks, second controller
+- Memory cards, second controller
 - CD audio, XA streaming, video decoding (MDEC)
 - Line drawing, VRAM copies, 24-bit color, dithering
 - SPU noise, pitch modulation and volume sweeps
@@ -90,7 +93,7 @@ Eksperymentalny emulator PlayStation (PS1) pisany od zera w C++20 z użyciem SDL
 - **GPU:** płaskie, cieniowane i teksturowane wielokąty oraz prostokąty, półprzezroczystość, wyświetlanie obrazu i podgląd VRAM
 - **SPU:** 24 głosy ADPCM, obwiednie, interpolacja Gaussa i pogłos
 - **CD-ROM:** odczyt danych z obrazów `.cue`/`.bin`
-- **Inne:** DMA (GPU, CD-ROM, SPU, tablica kolejności), timery, jeden kontroler cyfrowy, wczytywanie PS-X EXE z wypisywaniem tekstu
+- **Inne:** DMA (GPU, CD-ROM, SPU, tablica kolejności), timery, jeden kontroler cyfrowy lub analogowy, wczytywanie PS-X EXE z wypisywaniem tekstu
 
 ## Wymagania
 
@@ -121,16 +124,19 @@ BIOS nie jest dołączony. Nie dodawaj do tego repozytorium plików BIOS-u ani o
 |---|---|
 | D-pad | Strzałki |
 | Cross / Circle | `X` / `C` |
-| Square / Triangle | `Z` / `S` |
+| Square / Triangle | `Z` / `V` |
 | Start / Select | Enter / Prawy Shift |
-| L1 / R1 | `Q` / `W` |
-| L2 / R2 | `1` / `2` |
+| L1 / R1 | `Q` / `E` |
+| L2 / R2 | `1` / `3` |
+| L-stick | `W` `A` `S` `D` |
+| R-stick | `T` `F` `G` `H` |
+| Analog / Digital | `F1` |
 
 Przycisk **Show VRAM** otwiera drugie okno z pamięcią obrazu.
 
 ## Jeszcze niezaimplementowane
 
-- Karty pamięci, gałki analogowe, drugi kontroler
+- Karty pamięci, drugi kontroler
 - Dźwięk CD, strumieniowanie XA, dekodowanie wideo (MDEC)
 - Rysowanie linii, kopiowanie w VRAM, kolor 24-bitowy, dithering
 - Szum SPU, modulacja wysokości dźwięku i płynne zmiany głośności (sweep)
@@ -160,7 +166,7 @@ Ein experimenteller PlayStation-(PS1-)Emulator, von Grund auf in C++20 mit SDL3 
 - **GPU:** flache, schattierte und texturierte Polygone und Rechtecke, Halbtransparenz, Bildausgabe und VRAM-Ansicht
 - **SPU:** 24 ADPCM-Stimmen, Hüllkurven, Gauß-Interpolation und Hall
 - **CD-ROM:** Daten lesen aus `.cue`/`.bin`-Images
-- **Sonstiges:** DMA (GPU, CD-ROM, SPU, Ordering Table), Timer, ein digitaler Controller, Laden von PS-X-EXE mit Textausgabe
+- **Sonstiges:** DMA (GPU, CD-ROM, SPU, Ordering Table), Timer, ein digitaler oder analoger Controller, Laden von PS-X-EXE mit Textausgabe
 
 ## Voraussetzungen
 
@@ -191,16 +197,19 @@ Das BIOS ist nicht enthalten. Bitte keine BIOS-Dateien oder Spiel-Images in dies
 |---|---|
 | D-pad | Pfeiltasten |
 | Cross / Circle | `X` / `C` |
-| Square / Triangle | `Z` / `S` |
+| Square / Triangle | `Z` / `V` |
 | Start / Select | Enter / Rechte Umschalttaste |
-| L1 / R1 | `Q` / `W` |
-| L2 / R2 | `1` / `2` |
+| L1 / R1 | `Q` / `E` |
+| L2 / R2 | `1` / `3` |
+| L-stick | `W` `A` `S` `D` |
+| R-stick | `T` `F` `G` `H` |
+| Analog / Digital | `F1` |
 
 Die Schaltfläche **Show VRAM** öffnet ein zweites Fenster mit dem Videospeicher.
 
 ## Noch nicht implementiert
 
-- Speicherkarten, Analogsticks, zweiter Controller
+- Speicherkarten, zweiter Controller
 - CD-Audio, XA-Streaming, Videodekodierung (MDEC)
 - Linien, VRAM-Kopien, 24-Bit-Farbe, Dithering
 - SPU-Rauschen, Pitch-Modulation und Lautstärke-Sweeps
@@ -230,7 +239,7 @@ Apache License 2.0, siehe `LICENSE`. Hardware-Dokumentation: [psx-spx](https://p
 - **GPU:** плоские, затенённые и текстурированные полигоны и прямоугольники, полупрозрачность, вывод изображения и просмотр VRAM
 - **SPU:** 24 ADPCM-голоса, огибающие, интерполяция Гаусса и реверберация
 - **CD-ROM:** чтение данных из образов `.cue`/`.bin`
-- **Прочее:** DMA (GPU, CD-ROM, SPU, таблица порядка), таймеры, один цифровой контроллер, загрузка PS-X EXE с выводом текста
+- **Прочее:** DMA (GPU, CD-ROM, SPU, таблица порядка), таймеры, один цифровой или аналоговый контроллер, загрузка PS-X EXE с выводом текста
 
 ## Требования
 
@@ -261,16 +270,19 @@ BIOS не входит в проект. Пожалуйста, не добавл�
 |---|---|
 | D-pad | Стрелки |
 | Cross / Circle | `X` / `C` |
-| Square / Triangle | `Z` / `S` |
+| Square / Triangle | `Z` / `V` |
 | Start / Select | Enter / Правый Shift |
-| L1 / R1 | `Q` / `W` |
-| L2 / R2 | `1` / `2` |
+| L1 / R1 | `Q` / `E` |
+| L2 / R2 | `1` / `3` |
+| L-stick | `W` `A` `S` `D` |
+| R-stick | `T` `F` `G` `H` |
+| Analog / Digital | `F1` |
 
 Кнопка **Show VRAM** открывает второе окно с видеопамятью.
 
 ## Пока не реализовано
 
-- Карты памяти, аналоговые стики, второй контроллер
+- Карты памяти, второй контроллер
 - CD-аудио, потоковое XA, декодирование видео (MDEC)
 - Линии, копирование в VRAM, 24-битный цвет, дизеринг
 - Шум SPU, модуляция высоты тона и плавное изменение громкости (sweep)

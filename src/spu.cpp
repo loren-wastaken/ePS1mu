@@ -1,5 +1,5 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 #include "spu.hpp"
@@ -129,6 +129,17 @@ void Spu::sample() {
             }
             decode(n);
         }
+    }
+    // CD audio (CD-DA or XA), with its own volume. SPUCNT bit 0 enables it.
+    if (cd_in.size() >= 2) {
+        const uint16_t control = regs[0x1AA / 2];
+        if (control & 1) {
+            const int l = (cd_in[0] * int16_t(regs[0x1B0 / 2])) >> 15;
+            const int r = (cd_in[1] * int16_t(regs[0x1B2 / 2])) >> 15;
+            left += l; right += r;
+            if (control & 4) { wet_l += l; wet_r += r; }
+        }
+        cd_in.pop_front(); cd_in.pop_front();
     }
     reverb(clamp16(wet_l), clamp16(wet_r));
     const uint16_t ctrl = regs[0x1AA / 2];

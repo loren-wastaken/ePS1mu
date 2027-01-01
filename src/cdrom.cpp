@@ -1,5 +1,5 @@
 /* ePS1mu Project
- * Last updated: 31-12-2026 10-48-18
+ * Last updated: 01-01-2027 11-53-11
  * snowyNate
  */
 #include "cdrom.hpp"
@@ -142,7 +142,7 @@ void Cdrom::command(uint8_t cmd) {
         pending.push_back({delay, irq, std::move(bytes)});
     };
     const bool has_disc = !tracks.empty();
-    stat = has_disc ? (reading ? 0x22 : 0x02) : 0x00;
+    stat = has_disc ? (playing ? 0x82 : reading ? 0x22 : 0x02) : 0x00;
     response.clear();
 
     switch (cmd) {
@@ -163,6 +163,7 @@ void Cdrom::command(uint8_t cmd) {
     case 0x1B: // ReadS
         if (!has_disc) { reply(5, {0x11, 0x80}); break; }
         reading = true;
+        playing = false;
         current_lba = target_lba;
         stat = 0x22;
         read_timer = (mode & 0x80) ? 225792 : 451584; // 2x vs 1x speed
@@ -175,19 +176,37 @@ void Cdrom::command(uint8_t cmd) {
         break;
     case 0x08: // Stop
     case 0x09: // Pause
-        reading = false;
+        reading = playing = false;
         stat = has_disc ? 0x02 : 0x00;
         reply(3, {stat});
         reply(2, {stat}, 50000);
         break;
     case 0x0A: // Init
-        reading = false;
+        reading = playing = false;
         mode = 0;
         stat = has_disc ? 0x02 : 0x00;
         reply(3, {stat});
         reply(2, {stat}, 50000);
         break;
-    case 0x0B: case 0x0C: case 0x0D: // Mute, Demute, Setfilter
+    case 0x03: { // Play: CD-DA, from a track number or the last SetLoc
+        if (!has_disc) { reply(5, {0x11, 0x80}); break; }
+        current_lba = target_lba;
+        if (!params.empty() && params[0])
+            for (const auto& t : tracks)
+                if (t.number == bcd_to_dec(params[0])) current_lba = t.start_lba;
+        reading = false;
+        playing = true;
+        stat = 0x82;
+        read_timer = 451584;
+        reply(3, {stat});
+        break;
+    }
+    case 0x0B: case 0x0C: // Mute, Demute
+        muted = cmd == 0x0B;
+        reply(3, {stat});
+        break;
+    case 0x0D: // Setfilter: which XA file and channel to play
+        if (params.size() >= 2) { filter_file = params[0]; filter_channel = params[1]; }
         reply(3, {stat});
         break;
     case 0x0E: // SetMode
@@ -244,7 +263,7 @@ void Cdrom::command(uint8_t cmd) {
     }
     case 0x15: // SeekL
         if (!has_disc) { reply(5, {0x11, 0x80}); break; }
-        reading = false;
+        reading = playing = false;
         current_lba = target_lba;
         stat = 0x02;
         reply(3, {stat});
@@ -271,14 +290,18 @@ void Cdrom::command(uint8_t cmd) {
     params.clear();
 }
 
-bool Cdrom::read_sector_into_buffer(uint32_t lba) {
-    if (tracks.empty()) return false;
-
+const Cdrom::Track* Cdrom::track_at(uint32_t lba) const {
     const Track* sel = &tracks[0];
     for (const auto& t : tracks) {
         if (lba >= t.start_lba) sel = &t;
         else break;
     }
+    return sel;
+}
+
+bool Cdrom::read_raw(uint32_t lba, uint8_t* raw) {
+    if (tracks.empty()) return false;
+    const Track* sel = track_at(lba);
 
     if (active_path != sel->bin_path) {
         active_file.close();
@@ -287,11 +310,16 @@ bool Cdrom::read_sector_into_buffer(uint32_t lba) {
     }
     if (!active_file.is_open()) return false;
 
-    uint8_t raw[2352]{};
+    active_file.clear();                      // a read past the end must not stick
     uint64_t pos = sel->file_offset + static_cast<uint64_t>(lba - sel->start_lba) * 2352ULL;
     active_file.seekg(static_cast<std::streamoff>(pos), std::ios::beg);
     active_file.read(reinterpret_cast<char*>(raw), 2352);
-    if (active_file.gcount() < 2352) return false;
+    return active_file.gcount() == 2352;
+}
+
+bool Cdrom::read_sector_into_buffer(uint32_t lba) {
+    uint8_t raw[2352]{};
+    if (!read_raw(lba, raw)) return false;
 
     // Zachowaj nagłówek/subheader dla komendy GetlocL.
     std::copy(raw + 0x0C, raw + 0x14, last_loc.begin());
@@ -303,6 +331,81 @@ bool Cdrom::read_sector_into_buffer(uint32_t lba) {
         sector.assign(raw + 0x18, raw + 0x18 + 2048);
     }
     return true;
+}
+
+// One audio sector: 588 stereo samples, already at 44100 Hz.
+bool Cdrom::play_sector() {
+    uint8_t raw[2352];
+    const Track* track = track_at(current_lba);
+    const bool autopause = mode & 0x02;
+    if (!read_raw(current_lba, raw)) {
+        playing = false;
+        stat = 0x02;
+        flag = 4;                             // INT4: end of disc
+        response = {stat};
+        return flag & enable;
+    }
+    if (!muted && track->is_audio)
+        for (int i = 0; i < 2352; i += 2)
+            audio.push_back(int16_t(raw[i] | (raw[i + 1] << 8)));
+    const uint32_t lba = current_lba++;
+    if (autopause && track_at(current_lba) != track) {
+        playing = false;
+        stat = 0x02;
+        flag = 4;
+        response = {stat};
+        return flag & enable;
+    }
+    if ((mode & 0x04) && lba % 10 == 0 && flag == 0) {   // position report
+        const uint32_t at = lba + 150;
+        flag = 1;
+        response = {stat, dec_to_bcd(uint8_t(track->number)), 1, dec_to_bcd(uint8_t(at / 4500)),
+                    dec_to_bcd(uint8_t(at / 75 % 60)), dec_to_bcd(uint8_t(at % 75)), 0, 0};
+        return flag & enable;
+    }
+    return false;
+}
+
+// XA-ADPCM: 18 groups of 128 bytes, at 37800 or 18900 Hz.
+void Cdrom::decode_xa(const uint8_t* raw) {
+    static constexpr int f0[4] = {0, 60, 115, 98}, f1[4] = {0, 0, -52, -55};
+    const uint8_t coding = raw[0x13];
+    const bool stereo = coding & 1, eight = coding & 0x10;
+    const int rate = (coding & 4) ? 18900 : 37800;
+    const int units = eight ? 4 : 8;
+
+    auto emit = [&](int16_t left, int16_t right) {   // linear resampling
+        for (; resample < 44100; resample += rate) {
+            const int t = int(resample);
+            audio.push_back(int16_t(last_sample[0] + (left - last_sample[0]) * t / 44100));
+            audio.push_back(int16_t(last_sample[1] + (right - last_sample[1]) * t / 44100));
+        }
+        resample -= 44100;
+        last_sample[0] = left; last_sample[1] = right;
+    };
+
+    for (int g = 0; g < 18; ++g) {
+        const uint8_t* group = raw + 0x18 + g * 128;
+        int16_t out[8][28];
+        for (int u = 0; u < units; ++u) {
+            const uint8_t param = group[4 + u];
+            int shift = param & 15;
+            if (shift > 12) shift = 9;
+            const int filter = (param >> 4) & 3, side = stereo ? (u & 1) : 0;
+            for (int w = 0; w < 28; ++w) {
+                const int bits = eight ? group[16 + w * 4 + u] << 8
+                               : ((group[16 + w * 4 + u / 2] >> ((u & 1) * 4)) & 15) << 12;
+                int v = (int16_t(bits) >> shift) +
+                        (xa_old[side] * f0[filter] + xa_older[side] * f1[filter] + 32) / 64;
+                v = std::clamp(v, -32768, 32767);
+                xa_older[side] = xa_old[side];
+                xa_old[side] = v;
+                out[u][w] = int16_t(v);
+            }
+        }
+        for (int u = 0; u < units; u += stereo ? 2 : 1)
+            for (int w = 0; w < 28; ++w) emit(out[u][w], out[stereo ? u + 1 : u][w]);
+    }
 }
 
 bool Cdrom::tick(uint32_t cycles) {
@@ -319,12 +422,29 @@ bool Cdrom::tick(uint32_t cycles) {
         }
     }
 
+    if (playing) {
+        read_timer -= static_cast<int32_t>(cycles);
+        if (read_timer <= 0) {
+            read_timer += 451584;             // audio always plays at 1x
+            irq_raised |= play_sector();
+        }
+    }
+
     // 2. Cykliczny odczyt sektorów podczas ReadN / ReadS (INT1)
     if (reading) {
         read_timer -= static_cast<int32_t>(cycles);
         if (read_timer <= 0) {
             read_timer += (mode & 0x80) ? 225792 : 451584;
-            if (flag == 0 && read_sector_into_buffer(current_lba)) {
+            // XA audio sectors go to the speakers, not to the game.
+            uint8_t raw[2352];
+            const bool xa = (mode & 0x40) && read_raw(current_lba, raw) &&
+                            raw[0x0F] == 2 && (raw[0x12] & 0x44) == 0x44;
+            if (xa) {
+                const bool wanted = !(mode & 0x08) ||
+                                    (raw[0x10] == filter_file && raw[0x11] == filter_channel);
+                if (wanted && !muted) decode_xa(raw);
+                current_lba++;
+            } else if (flag == 0 && read_sector_into_buffer(current_lba)) {
                 current_lba++;
                 flag = 1; // INT1: Data Ready
                 response = {stat};
