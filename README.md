@@ -17,9 +17,10 @@ An experimental PlayStation (PS1) emulator written from scratch in C++20 with SD
 
 - **CPU:** MIPS R3000A interpreter with branch and load delay slots, exceptions and interrupts
 - **GTE:** 3D geometry math
-- **GPU:** flat, shaded and textured polygons and rectangles, semi-transparency, display output and a VRAM viewer
+- **GPU:** flat, shaded and textured polygons and rectangles, semi-transparency, lines, VRAM copies, mask bit, dithering, 15 and 24 bit display output and a VRAM viewer
 - **SPU:** 24 ADPCM voices, envelopes, Gaussian interpolation and reverb
-- **CD-ROM:** data reading from `.cue`/`.bin` images
+- **CD-ROM:** data reading, CD audio and XA streaming from `.cue`/`.bin` images
+- **Corruptor:** flips random bits in VRAM, sound RAM or main RAM while the console runs
 - **Other:** DMA (GPU, CD-ROM, SPU, ordering table), timers, one digital or analog controller, PS-X EXE loading with text output
 
 ## Requirements
@@ -58,14 +59,17 @@ The BIOS is not included. Please do not add BIOS files or game images to this re
 | L-stick | `W` `A` `S` `D` |
 | R-stick | `T` `F` `G` `H` |
 | Analog / Digital | `F1` |
+| Corruptor on/off, target | `F2`, `F3` |
+| weaker/stronger | `F4` / `F5` |
+| blast, restart | `F6`, `F8` |
 
 The **Show VRAM** button opens a second window with the video memory.
 
 ## Not implemented yet
 
 - Memory cards, second controller
-- CD audio, XA streaming, video decoding (MDEC)
-- Line drawing, VRAM copies, 24-bit color, dithering
+- Video decoding (MDEC), CD controller volume settings
+- Full 24-bit color output (currently shown at 15-bit quality)
 - SPU noise, pitch modulation and volume sweeps
 - Accurate timing; many games will not work
 
@@ -90,9 +94,10 @@ Eksperymentalny emulator PlayStation (PS1) pisany od zera w C++20 z użyciem SDL
 
 - **CPU:** interpreter MIPS R3000A z opóźnieniami skoków i ładowania, wyjątkami i przerwaniami
 - **GTE:** obliczenia geometrii 3D
-- **GPU:** płaskie, cieniowane i teksturowane wielokąty oraz prostokąty, półprzezroczystość, wyświetlanie obrazu i podgląd VRAM
+- **GPU:** płaskie, cieniowane i teksturowane wielokąty oraz prostokąty, półprzezroczystość, linie, kopiowanie w VRAM, bit maski, dithering, obraz 15- i 24-bitowy oraz podgląd VRAM
 - **SPU:** 24 głosy ADPCM, obwiednie, interpolacja Gaussa i pogłos
-- **CD-ROM:** odczyt danych z obrazów `.cue`/`.bin`
+- **CD-ROM:** odczyt danych, dźwięk CD i strumieniowanie XA z obrazów `.cue`/`.bin`
+- **Korupcja pamięci:** w trakcie działania konsoli odwraca losowe bity w VRAM, pamięci dźwięku lub RAM
 - **Inne:** DMA (GPU, CD-ROM, SPU, tablica kolejności), timery, jeden kontroler cyfrowy lub analogowy, wczytywanie PS-X EXE z wypisywaniem tekstu
 
 ## Wymagania
@@ -131,14 +136,17 @@ BIOS nie jest dołączony. Nie dodawaj do tego repozytorium plików BIOS-u ani o
 | L-stick | `W` `A` `S` `D` |
 | R-stick | `T` `F` `G` `H` |
 | Analog / Digital | `F1` |
+| Korupcja wł./wył., cel | `F2`, `F3` |
+| słabiej/mocniej | `F4` / `F5` |
+| uderzenie, restart | `F6`, `F8` |
 
 Przycisk **Show VRAM** otwiera drugie okno z pamięcią obrazu.
 
 ## Jeszcze niezaimplementowane
 
 - Karty pamięci, drugi kontroler
-- Dźwięk CD, strumieniowanie XA, dekodowanie wideo (MDEC)
-- Rysowanie linii, kopiowanie w VRAM, kolor 24-bitowy, dithering
+- Dekodowanie wideo (MDEC), ustawienia głośności kontrolera CD
+- Pełny kolor 24-bitowy (na razie wyświetlany w jakości 15-bitowej)
 - Szum SPU, modulacja wysokości dźwięku i płynne zmiany głośności (sweep)
 - Dokładne taktowanie; wiele gier nie będzie działać
 
@@ -163,9 +171,10 @@ Ein experimenteller PlayStation-(PS1-)Emulator, von Grund auf in C++20 mit SDL3 
 
 - **CPU:** MIPS-R3000A-Interpreter mit Branch- und Load-Delay-Slots, Exceptions und Interrupts
 - **GTE:** 3D-Geometrieberechnungen
-- **GPU:** flache, schattierte und texturierte Polygone und Rechtecke, Halbtransparenz, Bildausgabe und VRAM-Ansicht
+- **GPU:** flache, schattierte und texturierte Polygone und Rechtecke, Halbtransparenz, Linien, VRAM-Kopien, Maskenbit, Dithering, Bildausgabe in 15 und 24 Bit und VRAM-Ansicht
 - **SPU:** 24 ADPCM-Stimmen, Hüllkurven, Gauß-Interpolation und Hall
-- **CD-ROM:** Daten lesen aus `.cue`/`.bin`-Images
+- **CD-ROM:** Daten, CD-Audio und XA-Streaming aus `.cue`/`.bin`-Images
+- **Corruptor:** kippt während des Betriebs zufällige Bits in VRAM, Sound-RAM oder Arbeitsspeicher
 - **Sonstiges:** DMA (GPU, CD-ROM, SPU, Ordering Table), Timer, ein digitaler oder analoger Controller, Laden von PS-X-EXE mit Textausgabe
 
 ## Voraussetzungen
@@ -204,14 +213,17 @@ Das BIOS ist nicht enthalten. Bitte keine BIOS-Dateien oder Spiel-Images in dies
 | L-stick | `W` `A` `S` `D` |
 | R-stick | `T` `F` `G` `H` |
 | Analog / Digital | `F1` |
+| Corruptor an/aus, Ziel | `F2`, `F3` |
+| schwächer/stärker | `F4` / `F5` |
+| Schlag, Neustart | `F6`, `F8` |
 
 Die Schaltfläche **Show VRAM** öffnet ein zweites Fenster mit dem Videospeicher.
 
 ## Noch nicht implementiert
 
 - Speicherkarten, zweiter Controller
-- CD-Audio, XA-Streaming, Videodekodierung (MDEC)
-- Linien, VRAM-Kopien, 24-Bit-Farbe, Dithering
+- Videodekodierung (MDEC), Lautstärkeeinstellungen des CD-Controllers
+- Volle 24-Bit-Farbe (derzeit in 15-Bit-Qualität angezeigt)
 - SPU-Rauschen, Pitch-Modulation und Lautstärke-Sweeps
 - Genaues Timing; viele Spiele werden nicht funktionieren
 
@@ -236,9 +248,10 @@ Apache License 2.0, siehe `LICENSE`. Hardware-Dokumentation: [psx-spx](https://p
 
 - **CPU:** интерпретатор MIPS R3000A с задержками переходов и загрузки, исключениями и прерываниями
 - **GTE:** вычисления 3D-геометрии
-- **GPU:** плоские, затенённые и текстурированные полигоны и прямоугольники, полупрозрачность, вывод изображения и просмотр VRAM
+- **GPU:** плоские, затенённые и текстурированные полигоны и прямоугольники, полупрозрачность, линии, копирование в VRAM, бит маски, дизеринг, вывод 15- и 24-битного изображения и просмотр VRAM
 - **SPU:** 24 ADPCM-голоса, огибающие, интерполяция Гаусса и реверберация
-- **CD-ROM:** чтение данных из образов `.cue`/`.bin`
+- **CD-ROM:** чтение данных, CD-аудио и потоковое XA из образов `.cue`/`.bin`
+- **Корраптор:** во время работы консоли инвертирует случайные биты в VRAM, звуковой памяти или ОЗУ
 - **Прочее:** DMA (GPU, CD-ROM, SPU, таблица порядка), таймеры, один цифровой или аналоговый контроллер, загрузка PS-X EXE с выводом текста
 
 ## Требования
@@ -277,14 +290,17 @@ BIOS не входит в проект. Пожалуйста, не добавл�
 | L-stick | `W` `A` `S` `D` |
 | R-stick | `T` `F` `G` `H` |
 | Analog / Digital | `F1` |
+| Корраптор вкл./выкл., цель | `F2`, `F3` |
+| слабее/сильнее | `F4` / `F5` |
+| удар, перезапуск | `F6`, `F8` |
 
 Кнопка **Show VRAM** открывает второе окно с видеопамятью.
 
 ## Пока не реализовано
 
 - Карты памяти, второй контроллер
-- CD-аудио, потоковое XA, декодирование видео (MDEC)
-- Линии, копирование в VRAM, 24-битный цвет, дизеринг
+- Декодирование видео (MDEC), настройки громкости CD-контроллера
+- Полноценный 24-битный цвет (пока отображается с качеством 15 бит)
 - Шум SPU, модуляция высоты тона и плавное изменение громкости (sweep)
 - Точные тайминги; многие игры не заработают
 
